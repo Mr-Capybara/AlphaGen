@@ -109,6 +109,7 @@ def main(
     device_name: str = 'auto',
     output_dir: str = 'out',
     keep_best_only: bool = False,
+    train_start: str = '2009-01-01',
 ):
     reseed_everything(seed)
 
@@ -118,9 +119,12 @@ def main(
     close = Feature(FeatureType.CLOSE)
     horizon = 20
     target = Ref(close, -horizon) / close - 1
+    if os.environ.get('ALPHAX_PROTOCOL') == 'plan8-v1':
+        from alphax_benchmark.data import target as benchmark_target
+        target = benchmark_target(target)
 
     data = StockData(instrument=instruments,
-                     start_time='2009-01-01',
+                     start_time=train_start,
                      end_time='2018-12-31', device=device, label_horizon=horizon)
     data_valid = StockData(instrument=instruments,
                            start_time='2019-01-01',
@@ -176,6 +180,7 @@ def main(
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Train one KDD AlphaGen factor pool.')
+    parser.add_argument('--train-start', default='2009-01-01')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--instruments', default='csi300')
     parser.add_argument('--pool-capacity', type=int, choices=(10, 20, 50, 100), default=10)

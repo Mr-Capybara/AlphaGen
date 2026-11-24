@@ -66,6 +66,7 @@ class AlphaPool(AlphaPoolBase):
         self.ic_lower_bound = ic_lower_bound
 
         self.eval_cnt = 0
+        self.plan9_counts = {"candidates": 0, "admitted": 0, "rejected_new": 0, "replaced_old": 0}
 
     @property
     def device(self) -> torch.device:
@@ -83,25 +84,34 @@ class AlphaPool(AlphaPoolBase):
     def to_dict(self) -> dict:
         return {
             "exprs": [str(expr) for expr in self.exprs[:self.size]],
-            "weights": list(self.weights[:self.size])
+            "weights": list(self.weights[:self.size]),
+            "plan9_counts": dict(self.plan9_counts)
         }
 
     def try_new_expr(self, expr: Expression) -> float:
+        self.plan9_counts["candidates"] += 1
         value = self._normalize_by_day(expr.evaluate(self.data))
         ic_ret, ic_mut = self._calc_ics(value, ic_mut_threshold=0.99)
         if ic_ret is None or ic_mut is None:
             return 0.
 
+        old_weights = self.weights.copy()
         self._add_factor(expr, value, ic_ret, ic_mut)
+        self.plan9_counts["admitted"] += 1
         if self.size > 1:
             new_weights = self._optimize(alpha=5e-3, lr=5e-4, n_iter=500)
-            worst_idx = np.argmin(np.abs(new_weights))
-            if worst_idx != self.capacity:
+            worst_idx = int(np.argmin(np.abs(new_weights)))
+            if self.size > self.capacity and worst_idx == self.capacity:
+                # Reject the new factor explicitly. CPU optimization can mutate
+                # the NumPy weight storage, so restore the pre-insertion copy.
+                self.weights[:] = old_weights
+                self.size = self.capacity
+                self.plan9_counts["rejected_new"] += 1
+            else:
                 self.weights[:self.size] = new_weights
-                print(f"[Pool +] {expr}")
                 if self.size > self.capacity:
-                    print(f"[Pool -] {self.exprs[worst_idx]}")
-            self._pop()
+                    self.plan9_counts["replaced_old"] += 1
+                self._pop(worst_idx)
 
         new_ic_ret = self.evaluate_ensemble()
         increment = new_ic_ret - self.best_ic_ret
@@ -231,10 +241,11 @@ class AlphaPool(AlphaPoolBase):
         self.weights[n] = ic_ret  # An arbitrary init value
         self.size += 1
 
-    def _pop(self) -> None:
+    def _pop(self, idx=None) -> None:
         if self.size <= self.capacity:
             return
-        idx = np.argmin(np.abs(self.weights))
+        if idx is None:
+            idx = int(np.argmin(np.abs(self.weights[:self.size])))
         self._swap_idx(idx, self.capacity)
         self.size = self.capacity
 

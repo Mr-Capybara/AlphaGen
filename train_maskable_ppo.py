@@ -176,6 +176,10 @@ def main(
         callback=checkpoint_callback,
         tb_log_name=f'{name_prefix}_{timestamp}',
     )
+    with open(os.path.join(output_dir, 'training_diagnostics.json'), 'w') as stream:
+        json.dump({'steps': model.num_timesteps, 'pool_size': pool.size,
+                   'pool_counts': pool.plan9_counts}, stream, indent=2)
+
 
 
 if __name__ == '__main__':
